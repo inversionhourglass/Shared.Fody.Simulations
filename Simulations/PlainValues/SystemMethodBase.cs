@@ -2,6 +2,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 
 namespace Fody.Simulations.PlainValues
 {
@@ -49,10 +50,21 @@ namespace Fody.Simulations.PlainValues
                     $"the state machine type does not have enough generic parameters.");
             }
 
+            // 状态机的泛型参数布局为 [声明类型的泛型参数..., 方法级泛型参数...]，
+            // 不能直接用 methodGp.Position 索引（泛型类中的泛型方法会错位取到声明类型的泛型参数）。
+            // 复用 GetSelfGenerics 剔除声明类型继承来的泛型参数后，按名称匹配方法级泛型参数，
+            // 与 StateMachineResolveActualMethod 中的映射方式保持一致。
+            var selfGenerics = stateMachineTypeDef.GetSelfGenerics();
             var instantiated = new GenericInstanceMethod(methodDef);
             foreach (var methodGp in methodDef.GenericParameters)
             {
-                var typeGp = stateMachineTypeDef.GenericParameters[methodGp.Position];
+                var typeGp = selfGenerics.SingleOrDefault(x => x.Name == methodGp.Name);
+                if (typeGp == null)
+                {
+                    throw new FodyWeavingException(
+                        $"Cannot construct an instantiated token for generic method {methodDef} in state machine {stateMachineTypeDef}: " +
+                        $"no generic parameter named {methodGp.Name} found in the state machine type.");
+                }
                 instantiated.GenericArguments.Add(typeGp);
             }
 
