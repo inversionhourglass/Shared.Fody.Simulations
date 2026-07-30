@@ -1,3 +1,4 @@
+using Fody;
 using Mono.Cecil.Cil;
 using System;
 using System.Collections.Generic;
@@ -166,6 +167,16 @@ namespace Mono.Cecil
                 }
             }
 
+            // 将返回值、参数与泛型约束中引用的原泛型参数统一重映射到克隆后的泛型参数，
+            // 避免克隆方法的签名仍引用原方法的 GenericParameter（Owner 指向原方法），
+            // 导致后续按 Owner/实例比较泛型参数的织入逻辑出错。
+            clonedMethodDef.ReturnType = RemapTypeReference(methodDef.ReturnType, map);
+            for (var i = 0; i < clonedMethodDef.Parameters.Count; i++)
+            {
+                clonedMethodDef.Parameters[i].ParameterType = RemapTypeReference(methodDef.Parameters[i].ParameterType, map);
+            }
+            RemapGenericParameterConstraints(clonedMethodDef.GenericParameters, map);
+
             if (!cloneBody) return;
 
             if (methodDef.Body.HasVariables)
@@ -301,7 +312,18 @@ namespace Mono.Cecil
             }
             if (genericParameter.HasConstraints)
             {
-                cloned.Constraints.Add(genericParameter.Constraints);
+                // 克隆约束而不是与原泛型参数共享同一个 GenericParameterConstraint 实例，
+                // 避免后续 RemapGenericParameterConstraints 原地修改 ConstraintType 时
+                // 把原方法的泛型约束也一并改掉。
+                foreach (var constraint in genericParameter.Constraints)
+                {
+                    var clonedConstraint = new GenericParameterConstraint(constraint.ConstraintType);
+                    if (constraint.HasCustomAttributes)
+                    {
+                        clonedConstraint.CustomAttributes.Add(constraint.CustomAttributes);
+                    }
+                    cloned.Constraints.Add(clonedConstraint);
+                }
             }
 
             return cloned;
@@ -317,7 +339,13 @@ namespace Mono.Cecil
             }
             if (parameterTypeRef.IsGenericParameter && map.TryGetValue(parameterTypeRef, out var mapTo))
             {
-                parameterTypeRef = (GenericParameter)mapTo;
+                if (mapTo is not TypeReference mappedTypeRef)
+                {
+                    throw new FodyWeavingException(
+                        $"Failed to clone parameter {parameterDef.Name} of method {parameterDef.Method}: " +
+                        $"the generic parameter {parameterTypeRef} is mapped to an unexpected object of type {mapTo.GetType()}.");
+                }
+                parameterTypeRef = mappedTypeRef;
             }
             if (isByReference)
             {
@@ -353,6 +381,80 @@ namespace Mono.Cecil
             {
                 target.CustomAttributes.Add(source.CustomAttributes);
             }
+        }
+
+        private static void RemapGenericParameterConstraints(IEnumerable<GenericParameter> genericParameters, Dictionary<object, object> map)
+        {
+            foreach (var genericParameter in genericParameters)
+            {
+                if (!genericParameter.HasConstraints) continue;
+                for (var i = 0; i < genericParameter.Constraints.Count; i++)
+                {
+                    var constraint = genericParameter.Constraints[i];
+                    constraint.ConstraintType = RemapTypeReference(constraint.ConstraintType, map);
+                }
+            }
+        }
+
+        private static TypeReference RemapTypeReference(TypeReference typeReference, Dictionary<object, object> map)
+        {
+            if (map.TryGetValue(typeReference, out var mappedType) && mappedType is TypeReference typeRef)
+            {
+                return typeRef;
+            }
+            if (typeReference is ByReferenceType byReferenceType)
+            {
+                return new ByReferenceType(RemapTypeReference(byReferenceType.ElementType, map));
+            }
+            if (typeReference is PointerType pointerType)
+            {
+                return new PointerType(RemapTypeReference(pointerType.ElementType, map));
+            }
+            if (typeReference is PinnedType pinnedType)
+            {
+                return new PinnedType(RemapTypeReference(pinnedType.ElementType, map));
+            }
+            if (typeReference is SentinelType sentinelType)
+            {
+                return new SentinelType(RemapTypeReference(sentinelType.ElementType, map));
+            }
+            if (typeReference is ArrayType arrayType)
+            {
+                var remappedElementType = RemapTypeReference(arrayType.ElementType, map);
+                var remappedArray = new ArrayType(remappedElementType, arrayType.Rank);
+                if (arrayType.Dimensions.Count > 0)
+                {
+                    remappedArray.Dimensions.Clear();
+                    foreach (var dimension in arrayType.Dimensions)
+                    {
+                        remappedArray.Dimensions.Add(new ArrayDimension(dimension.LowerBound, dimension.UpperBound));
+                    }
+                }
+                return remappedArray;
+            }
+            if (typeReference is GenericInstanceType genericInstanceType)
+            {
+                var remappedElementType = RemapTypeReference(genericInstanceType.ElementType, map);
+                var remappedGenericInstance = new GenericInstanceType(remappedElementType);
+                foreach (var genericArgument in genericInstanceType.GenericArguments)
+                {
+                    remappedGenericInstance.GenericArguments.Add(RemapTypeReference(genericArgument, map));
+                }
+                return remappedGenericInstance;
+            }
+            if (typeReference is OptionalModifierType optionalModifierType)
+            {
+                return new OptionalModifierType(
+                    RemapTypeReference(optionalModifierType.ModifierType, map),
+                    RemapTypeReference(optionalModifierType.ElementType, map));
+            }
+            if (typeReference is RequiredModifierType requiredModifierType)
+            {
+                return new RequiredModifierType(
+                    RemapTypeReference(requiredModifierType.ModifierType, map),
+                    RemapTypeReference(requiredModifierType.ElementType, map));
+            }
+            return typeReference;
         }
 
         public static ScopeDebugInformation? Clone(this ScopeDebugInformation? scope, Dictionary<int, Instruction> offsetMap, Dictionary<object, object> variableMap)
