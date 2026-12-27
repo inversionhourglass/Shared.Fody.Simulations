@@ -132,6 +132,7 @@ namespace Mono.Cecil
             clonedMethodDef.HasThis = methodDef.HasThis;
             clonedMethodDef.ExplicitThis = methodDef.ExplicitThis;
             clonedMethodDef.CallingConvention = methodDef.CallingConvention;
+            clonedMethodDef.ImplAttributes = methodDef.ImplAttributes;
 
             if (methodDef.HasCustomAttributes)
             {
@@ -183,10 +184,14 @@ namespace Mono.Cecil
             {
                 foreach (var variable in methodDef.Body.Variables)
                 {
-                    var variableType = variable.VariableType;
-                    if (variableType.Resolve() == methodDef.DeclaringType && methodDef.DeclaringType != clonedMethodDef.DeclaringType)
+                    TypeReference variableType;
+                    if (variable.VariableType.Resolve() == methodDef.DeclaringType && methodDef.DeclaringType != clonedMethodDef.DeclaringType)
                     {
                         variableType = (TypeReference)map[clonedMethodDef.DeclaringType];
+                    }
+                    else
+                    {
+                        variableType = RemapTypeReference(variable.VariableType, map);
                     }
                     var clonedVariable = new VariableDefinition(variableType);
                     clonedMethodDef.Body.Variables.Add(clonedVariable);
@@ -222,6 +227,22 @@ namespace Mono.Cecil
                     var fr = new FieldReference(fd.Name, fd.FieldType, (TypeReference)map[fd.DeclaringType]);
                     cloned.Operand = fr;
                 }
+                else if (operand is FieldReference unmappedFieldRef)
+                {
+                    var remappedDeclaringType = RemapTypeReference(unmappedFieldRef.DeclaringType, map);
+                    if (!ReferenceEquals(remappedDeclaringType, unmappedFieldRef.DeclaringType))
+                    {
+                        cloned.Operand = new FieldReference(unmappedFieldRef.Name, unmappedFieldRef.FieldType, remappedDeclaringType);
+                    }
+                }
+                else if (operand is TypeReference opTypeRef)
+                {
+                    var remappedOpType = RemapTypeReference(opTypeRef, map);
+                    if (!ReferenceEquals(remappedOpType, opTypeRef))
+                    {
+                        cloned.Operand = remappedOpType;
+                    }
+                }
                 else if (operand is MethodReference mr)
                 {
                     var mdd = mr.Resolve();
@@ -235,13 +256,46 @@ namespace Mono.Cecil
                     else if (mr is GenericInstanceMethod gim && gim.GenericArguments.Any(x => x.Resolve() == methodDef.DeclaringType) && clonedMethodDef.DeclaringType != methodDef.DeclaringType)
                     {
                         var tr = (TypeReference)map[clonedMethodDef.DeclaringType];
-                        var generics = gim.GenericArguments.Select(x => x.Resolve() == methodDef.DeclaringType ? tr : x).ToArray();
+                        var generics = gim.GenericArguments.Select(x => x.Resolve() == methodDef.DeclaringType ? tr : RemapTypeReference(x, map)).ToArray();
                         mr = gim.Resolve().ImportInto(methodDef.Module);
                         if (gim.DeclaringType is GenericInstanceType git)
                         {
-                            mr = mr.WithGenericDeclaringType(git);
+                            mr = mr.WithGenericDeclaringType(RemapTypeReference(git, map));
                         }
                         cloned.Operand = mr.WithGenerics(generics);
+                    }
+                    else if (mr is GenericInstanceMethod gim2)
+                    {
+                        var remappedDeclaringType = RemapTypeReference(gim2.ElementMethod.DeclaringType, map);
+                        var anyChanged = !ReferenceEquals(remappedDeclaringType, gim2.ElementMethod.DeclaringType);
+                        var remappedArgs = new TypeReference[gim2.GenericArguments.Count];
+                        for (var i = 0; i < gim2.GenericArguments.Count; i++)
+                        {
+                            var origArg = gim2.GenericArguments[i];
+                            var remappedArg = RemapTypeReference(origArg, map);
+                            remappedArgs[i] = remappedArg;
+                            if (!ReferenceEquals(remappedArg, origArg)) anyChanged = true;
+                        }
+                        if (anyChanged)
+                        {
+                            var elementMethod = ReferenceEquals(remappedDeclaringType, gim2.ElementMethod.DeclaringType)
+                                ? gim2.ElementMethod
+                                : gim2.ElementMethod.WithGenericDeclaringType(remappedDeclaringType);
+                            var newGim = new GenericInstanceMethod(elementMethod);
+                            foreach (var arg in remappedArgs)
+                            {
+                                newGim.GenericArguments.Add(arg);
+                            }
+                            cloned.Operand = newGim;
+                        }
+                    }
+                    else if (mr.DeclaringType is GenericInstanceType git2)
+                    {
+                        var remappedDeclaringType = RemapTypeReference(git2, map);
+                        if (!ReferenceEquals(remappedDeclaringType, git2))
+                        {
+                            cloned.Operand = mr.WithGenericDeclaringType(remappedDeclaringType);
+                        }
                     }
                     //else if (mr.DeclaringType is GenericInstanceType git && git.GenericArguments.Any(x => map.ContainsKey(x)))
                     //{
@@ -265,7 +319,7 @@ namespace Mono.Cecil
 
             foreach (var handler in methodDef.Body.ExceptionHandlers)
             {
-                var catchType = handler.CatchType == null ? null : (map.TryGetValue(handler.CatchType, out var ct) ? (TypeReference)ct : handler.CatchType);
+                var catchType = handler.CatchType == null ? null : RemapTypeReference(handler.CatchType, map);
                 clonedMethodDef.Body.ExceptionHandlers.Add(new ExceptionHandler(handler.HandlerType)
                 {
                     CatchType = catchType,
@@ -404,23 +458,28 @@ namespace Mono.Cecil
             }
             if (typeReference is ByReferenceType byReferenceType)
             {
-                return new ByReferenceType(RemapTypeReference(byReferenceType.ElementType, map));
+                var remapped = RemapTypeReference(byReferenceType.ElementType, map);
+                return ReferenceEquals(remapped, byReferenceType.ElementType) ? typeReference : new ByReferenceType(remapped);
             }
             if (typeReference is PointerType pointerType)
             {
-                return new PointerType(RemapTypeReference(pointerType.ElementType, map));
+                var remapped = RemapTypeReference(pointerType.ElementType, map);
+                return ReferenceEquals(remapped, pointerType.ElementType) ? typeReference : new PointerType(remapped);
             }
             if (typeReference is PinnedType pinnedType)
             {
-                return new PinnedType(RemapTypeReference(pinnedType.ElementType, map));
+                var remapped = RemapTypeReference(pinnedType.ElementType, map);
+                return ReferenceEquals(remapped, pinnedType.ElementType) ? typeReference : new PinnedType(remapped);
             }
             if (typeReference is SentinelType sentinelType)
             {
-                return new SentinelType(RemapTypeReference(sentinelType.ElementType, map));
+                var remapped = RemapTypeReference(sentinelType.ElementType, map);
+                return ReferenceEquals(remapped, sentinelType.ElementType) ? typeReference : new SentinelType(remapped);
             }
             if (typeReference is ArrayType arrayType)
             {
                 var remappedElementType = RemapTypeReference(arrayType.ElementType, map);
+                if (ReferenceEquals(remappedElementType, arrayType.ElementType)) return typeReference;
                 var remappedArray = new ArrayType(remappedElementType, arrayType.Rank);
                 if (arrayType.Dimensions.Count > 0)
                 {
@@ -434,25 +493,41 @@ namespace Mono.Cecil
             }
             if (typeReference is GenericInstanceType genericInstanceType)
             {
-                var remappedElementType = RemapTypeReference(genericInstanceType.ElementType, map);
-                var remappedGenericInstance = new GenericInstanceType(remappedElementType);
-                foreach (var genericArgument in genericInstanceType.GenericArguments)
+                var remappedElementType = genericInstanceType.ElementType;
+                if (map.TryGetValue(remappedElementType, out var mappedElement) && mappedElement is TypeReference mappedElementRef)
                 {
-                    remappedGenericInstance.GenericArguments.Add(RemapTypeReference(genericArgument, map));
+                    remappedElementType = mappedElementRef is GenericInstanceType mappedGit ? mappedGit.ElementType : mappedElementRef;
+                }
+                var anyChanged = !ReferenceEquals(remappedElementType, genericInstanceType.ElementType);
+                var remappedArgs = new TypeReference[genericInstanceType.GenericArguments.Count];
+                for (var i = 0; i < genericInstanceType.GenericArguments.Count; i++)
+                {
+                    var origArg = genericInstanceType.GenericArguments[i];
+                    var remappedArg = RemapTypeReference(origArg, map);
+                    remappedArgs[i] = remappedArg;
+                    if (!ReferenceEquals(remappedArg, origArg)) anyChanged = true;
+                }
+                if (!anyChanged) return typeReference;
+                var remappedGenericInstance = new GenericInstanceType(remappedElementType);
+                foreach (var genericArgument in remappedArgs)
+                {
+                    remappedGenericInstance.GenericArguments.Add(genericArgument);
                 }
                 return remappedGenericInstance;
             }
             if (typeReference is OptionalModifierType optionalModifierType)
             {
-                return new OptionalModifierType(
-                    RemapTypeReference(optionalModifierType.ModifierType, map),
-                    RemapTypeReference(optionalModifierType.ElementType, map));
+                var remappedMod = RemapTypeReference(optionalModifierType.ModifierType, map);
+                var remappedElem = RemapTypeReference(optionalModifierType.ElementType, map);
+                if (ReferenceEquals(remappedMod, optionalModifierType.ModifierType) && ReferenceEquals(remappedElem, optionalModifierType.ElementType)) return typeReference;
+                return new OptionalModifierType(remappedMod, remappedElem);
             }
             if (typeReference is RequiredModifierType requiredModifierType)
             {
-                return new RequiredModifierType(
-                    RemapTypeReference(requiredModifierType.ModifierType, map),
-                    RemapTypeReference(requiredModifierType.ElementType, map));
+                var remappedMod = RemapTypeReference(requiredModifierType.ModifierType, map);
+                var remappedElem = RemapTypeReference(requiredModifierType.ElementType, map);
+                if (ReferenceEquals(remappedMod, requiredModifierType.ModifierType) && ReferenceEquals(remappedElem, requiredModifierType.ElementType)) return typeReference;
+                return new RequiredModifierType(remappedMod, remappedElem);
             }
             return typeReference;
         }

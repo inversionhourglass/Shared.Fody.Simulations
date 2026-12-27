@@ -34,6 +34,7 @@
         public const string TYPE_AsyncIteratorStateMachineAttribute = "System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute";
         public const string TYPE_AsyncMethodBuilderAttribute = "System.Runtime.CompilerServices.AsyncMethodBuilderAttribute";
         public const string TYPE_IAsyncStateMachine = "System.Runtime.CompilerServices.IAsyncStateMachine";
+        public const string TYPE_AsyncHelpers = "System.Runtime.CompilerServices.AsyncHelpers";
 
         public const string TYPE_ARRAY_Type = "System.Type[]";
 
@@ -79,8 +80,11 @@
         public const string METHOD_Throw = "Throw";
         public const string METHOD_Dispose = "Dispose";
         public const string METHOD_DisposeAsync = "DisposeAsync";
+        public const string METHOD_Await = "Await";
 
         public const string METHOD_FULL_Dispose = "System.IDisposable.Dispose";
+
+        public const Mono.Cecil.MethodImplAttributes MethodImplAttributes_Async = (Mono.Cecil.MethodImplAttributes)0x2000;
 
         public static string GenericPrefix(string name) => $"{name}<";
         public static string GenericSuffix(string name) => $">.{name}";

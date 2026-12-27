@@ -30,6 +30,11 @@ namespace Mono.Cecil
 
         public static MethodDefinition ToDefinition(this MethodReference methodRef) => methodRef is MethodDefinition methodDef ? methodDef : methodRef.Resolve();
 
+        public static bool IsRuntimeAsync(this MethodDefinition methodDef)
+        {
+            return (methodDef.ImplAttributes & Constants.MethodImplAttributes_Async) != 0;
+        }
+
         public static VariableDefinition CreateVariable(this MethodBody body, TypeReference variableTypeReference)
         {
             var variable = new VariableDefinition(variableTypeReference);

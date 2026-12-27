@@ -146,6 +146,18 @@ namespace Mono.Cecil
         public static bool IsGenericValueTask(this TypeReference typeRef) => typeRef.IsGeneric(Constants.TYPE_ValueTask, 1);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsStandardTaskOrValueTask(this TypeReference typeRef)
+        {
+            return typeRef.IsTask() || typeRef.IsGenericTask() || typeRef.IsValueTask() || typeRef.IsGenericValueTask();
+        }
+
+        public static bool IsByRefLike(this TypeReference typeRef)
+        {
+            var typeDef = typeRef.ToDefinition();
+            return typeDef != null && typeDef.CustomAttributes.Any(x => x.Is(Constants.TYPE_IsByRefLikeAttribute));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool IsDelegate(this TypeReference typeRef)
         {
             return typeRef.Inherit(Constants.TYPE_MulticastDelegate);
