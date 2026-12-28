@@ -301,7 +301,7 @@ namespace Mono.Cecil
             {
                 genericArguments = importingTypeRef.GenericArguments.ToArray();
             }
-            else if (chainLast is GenericParameter)
+            else if (chainLast is GenericParameter || chainLast is ArrayType)
             {
                 importingTypeRef = null!;
                 genericArguments = [chainLast];
@@ -358,6 +358,12 @@ namespace Mono.Cecil
                     newGit.GenericArguments.Add(innerGenerics);
                     generics[j] = newGit;
                 }
+                else if (generic is ArrayType at)
+                {
+                    var element = new[] { at.ElementType };
+                    MappingGenerics(element, git);
+                    generics[j] = at.IsVector ? new ArrayType(element[0]) : new ArrayType(element[0], at.Rank);
+                }
                 else
                 {
                     generics[j] = generic;
@@ -382,6 +388,12 @@ namespace Mono.Cecil
                     var newGit = new GenericInstanceType(git.ElementType);
                     newGit.GenericArguments.Add(innerGenerics);
                     generics[j] = newGit;
+                }
+                else if (generic is ArrayType at)
+                {
+                    var element = new[] { at.ElementType };
+                    MappingGenerics(element, typeDef);
+                    generics[j] = at.IsVector ? new ArrayType(element[0]) : new ArrayType(element[0], at.Rank);
                 }
                 else
                 {
