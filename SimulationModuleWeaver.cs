@@ -23,9 +23,11 @@ namespace Fody
         protected internal TypeReference _tTypeRef;
         protected internal TypeReference _tIDisposableRef;
         protected internal TypeReference _tMethodBaseRef;
+        protected internal TypeReference _tMethodInfoRef;
 
         protected internal MethodReference _mGetTypeFromHandleRef;
         protected internal MethodReference _mGetMethodFromHandleRef;
+        protected internal MethodReference _mGetGenericMethodDefinitionRef;
 
         protected internal GlobalSimulations _simulations;
 
@@ -109,9 +111,11 @@ namespace Fody
             _tTypeRef = FindAndImportType(typeof(Type).FullName);
             _tIDisposableRef = FindAndImportType(typeof(IDisposable).FullName);
             _tMethodBaseRef = FindAndImportType(typeof(MethodBase).FullName);
+            _tMethodInfoRef = FindAndImportType(typeof(MethodInfo).FullName);
 
             _mGetTypeFromHandleRef = _tTypeRef.GetMethod(Constants.METHOD_GetTypeFromHandle, false).ImportInto(this);
             _mGetMethodFromHandleRef = _tMethodBaseRef.GetMethod(false, x => x.Name == Constants.METHOD_GetMethodFromHandle && x.Parameters.Count == 2)!.ImportInto(this);
+            _mGetGenericMethodDefinitionRef = _tMethodInfoRef.GetMethod(Constants.METHOD_GetGenericMethodDefinition, false)!.ImportInto(this);
 
 #if DEBUG
             var debuggerTypeRef = this.Import(FindTypeDefinition(typeof(Debugger).FullName));

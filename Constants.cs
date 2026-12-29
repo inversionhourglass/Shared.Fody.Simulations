@@ -74,6 +74,7 @@
         public const string METHOD_MoveNextAsync = "MoveNextAsync";
         public const string METHOD_GetTypeFromHandle = "GetTypeFromHandle";
         public const string METHOD_GetMethodFromHandle = "GetMethodFromHandle";
+        public const string METHOD_GetGenericMethodDefinition = "GetGenericMethodDefinition";
         public const string METHOD_Add = "Add";
         public const string METHOD_ToArray = "ToArray";
         public const string METHOD_Capture = "Capture";
